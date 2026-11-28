@@ -19,6 +19,7 @@ Identity travels in the socket.io handshake, so the server knows who the player 
 | `email` | `google_user` in localStorage | `storeSocketID(email, socketId)` writes the id to the `User` document in MongoDB |
 | `name` | `google_user` in localStorage | `client.userName`, used as the player name when joining a game |
 | `picture` | `google_user` in localStorage | `client.userPicture`, used as the player skin URL |
+| `protocol` | `PROTOCOL_VERSION` in `Bomberman-2.0/src/utils/constants.ts` (2) | The `io.use` middleware in `server.ts` compares it with its own `PROTOCOL_VERSION`. A missing or different value rejects the connection with the error `protocol` (see [Protocol version](#protocol-version)) |
 
 The `auth` object is built once, when `utils/socket.ts` is first imported. A user who logs in later sends the same fields with `updateUserSocketId`; the server overwrites `customId`, `userName` and `userPicture` from it. `Game.addPlayer` prefers the handshake profile and falls back to a DB lookup by socket id only when name or picture is missing.
 
@@ -28,7 +29,7 @@ The `auth` object is built once, when `utils/socket.ts` is first imported. A use
 | --- | --- | --- |
 | `lobby_room` | `enter lobby` | `display pending games` broadcasts |
 | `<game id>` | `enter pending game` | all per-game broadcasts (`update game`, `launch game`, gameplay events, `end game`) |
-| `<socket.io client.id>` | automatic | `Play.broadcast`; combined with the game room for `move player` |
+| `<socket.io client.id>` | automatic | `Play.broadcast` (no event uses it now) |
 
 ## Events
 
@@ -48,22 +49,17 @@ Direction: `C→S` client to server, `S→C` server to client, `both` when the s
 | `update game` | S→C | `{ current_game: Game }`, to the game room | `Bomberman-2.0-Backend/src/lobby.ts` `updateCurrentGame` | `Bomberman-2.0/src/routes/pending/Pending.tsx`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx` |
 | `start timer` | both | C→S: `game_id: string`. S→C: no payload, to the game room | C→S: `Bomberman-2.0/src/routes/pending/Pending.tsx`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx`; S→C: `Bomberman-2.0-Backend/src/play.ts` `onStartTimer` | S: `Bomberman-2.0-Backend/src/play.ts` `onStartTimer`; C: `Bomberman-2.0/src/routes/pending/Pending.tsx`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx` |
 | `start game` | C→S | `game_id: string` | `Bomberman-2.0/src/routes/pending/Pending.tsx`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx` | `Bomberman-2.0-Backend/src/play.ts` `onStartGame` (moves the game from pending to running, schedules the time-limit `endGame`) |
-| `launch game` | S→C | `Game`, to the game room | `Bomberman-2.0-Backend/src/play.ts` `onStartGame` | `Bomberman-2.0/src/routes/pending/Pending.tsx`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx`, `Bomberman-2.0/src/game/scenes/GameOver.ts` |
-| `get current game` | C→S | `game_id: string`; ack `(game: Game or null)` from the running games (`null` when the game is unknown: `undefined` becomes `null` on the wire) | `Bomberman-2.0/src/game/PhaserGame.tsx` | `Bomberman-2.0-Backend/src/server.ts` → `Bomberman-2.0-Backend/src/play.ts` `onGetCurrentGame` |
-| `update player position` | C→S | `{ playerId, gameId, x, y }` (pixels), every `PING` ms while moving | `Bomberman-2.0/src/game/entities/player.ts` `positionUpdaterLoop` | `Bomberman-2.0-Backend/src/play.ts` `updatePlayerPosition` |
-| `move player` | S→C | `{ player_id, x, y }`, to the sender's own room and the game room (the sender receives it too and ignores it) | `Bomberman-2.0-Backend/src/play.ts` `updatePlayerPosition` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onMovePlayer` |
-| `create bomb` | C→S | `{ playerId, gameId, col, row }` | `Bomberman-2.0/src/game/entities/player.ts` `handleBombs` | `Bomberman-2.0-Backend/src/play.ts` `createBomb` |
-| `show bomb` | S→C | `{ bomb_id, playerId, col, row, delay }`, to the game room; `delay` is the bomb's own fuse in ms | `Bomberman-2.0-Backend/src/play.ts` `createBomb` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onShowBomb` |
-| `detonate bomb` | S→C | `{ bomb_id, playerId, blastedCells: BlastedCell[] }`; `BlastedCell = { row, col, type: "explosion_<center/up/right/down/left/horizontal/vertical>", destroyed, spoil: Spoil or null, portal: Portal or null }` | `Bomberman-2.0-Backend/src/play.ts` `detonateBomb` (from the bomb queue or `onBlastVsBomb`) | `Bomberman-2.0/src/game/scenes/Playing.ts` `onDetonateBomb` |
-| `detonate bomb by blast` | C→S | `{ bomb_id, gameId, playerId }` (`playerId` is the bomb owner) | `Bomberman-2.0/src/game/scenes/Playing.ts` `onBombVsBlast` | `Bomberman-2.0-Backend/src/play.ts` `onBlastVsBomb` |
-| `pick up spoil` | C→S | `{ spoil_id, playerId, gameId }` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onPlayerVsSpoil` | `Bomberman-2.0-Backend/src/play.ts` `onPickUpSpoil` |
-| `spoil was picked` | S→C | `{ player_id, spoil_id, spoil_type }`, to the game room | `Bomberman-2.0-Backend/src/play.ts` `onPickUpSpoil` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onSpoilWasPicked`, `Bomberman-2.0/src/routes/game/hooks/usePlayerInfo.ts` `updateInfo` |
-| `use portal` | C→S | `{ portal_id, playerId, gameId }` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onPlayerVsPortal` | `Bomberman-2.0-Backend/src/play.ts` `onUsePortal` |
-| `teleport player` | S→C | `{ player_id, x, y }` (pixel centre of a random other portal), to the game room | `Bomberman-2.0-Backend/src/play.ts` `onUsePortal` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onTeleportPlayer` |
-| `player died` | C→S | `{ col, row, playerId, killerId, gameId }` (`killerId` is the blast owner; can equal `playerId`) | `Bomberman-2.0/src/game/scenes/Playing.ts` `onPlayerVsBlast` | `Bomberman-2.0-Backend/src/play.ts` `onPlayerDied` |
-| `show tombstone` | S→C | `{ player_id, tombId, col, row }`, to the game room | `Bomberman-2.0-Backend/src/play.ts` `onPlayerDied` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onShowTombstone`, `Bomberman-2.0/src/routes/game/hooks/usePlayerInfo.ts` `playerDied` |
-| `player win` | S→C | `{ winner: Player, prevGameInfo }`, to the game room, when one player is left alive | `Bomberman-2.0-Backend/src/play.ts` `onPlayerDied` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onPlayerWin` (starts the end sequence), `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx` |
-| `end game` | S→C | `{ game_id, new_game_id, prevGameInfo, reason }`, to the game room, after the delay of `endGame`; `reason` is `win` (one player alive), `draw` (nobody alive), `timeout` (time limit) or `disconnect` (one living player left after a leave or disconnect; a leave or disconnect that leaves no living player sends `draw`) | `Bomberman-2.0-Backend/src/play.ts` `endGame` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onEndGame`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx` |
+| `launch game` | S→C | `Game` plus `protocol` (the server's `PROTOCOL_VERSION`), to the game room. Each `Player` in it has `idx`, `x` and `y` | `Bomberman-2.0-Backend/src/play.ts` `onStartGame` | `Bomberman-2.0/src/routes/pending/Pending.tsx`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx`, `Bomberman-2.0/src/game/scenes/GameOver.ts` |
+| `get current game` | C→S | `game_id: string`; ack `(game: Game plus protocol, or null)` from the running games (`null` when the game is unknown: `undefined` becomes `null` on the wire). Each `Player` in it has `idx`, `x` and `y` | `Bomberman-2.0/src/game/PhaserGame.tsx` | `Bomberman-2.0-Backend/src/server.ts` → `Bomberman-2.0-Backend/src/play.ts` `onGetCurrentGame` |
+| `input` | C→S | `{ seq, keys }`. `seq` is a positive integer that grows for each input of a player. `keys` is an integer from 0 to 31, a bitmask: up 1, down 2, left 4, right 8, bomb 16 (`KEY_*` in `src/sim/step.ts` on both sides). The payload has no player or game id: the server takes them from the socket. The client sends one `input` for each 30 Hz step while a key is down or the mask changed, and one all-zero `input` on release, on `blur` and when the tab is hidden | `Bomberman-2.0/src/game/entities/player.ts` `sendInput` | `Bomberman-2.0-Backend/src/server.ts` → `Bomberman-2.0-Backend/src/play.ts` `onInput` (queues it on `Player.queueInput`) |
+| `state` | S→C | `{ t, p }`, to the game room, once for each tick. `t` is the tick number. `p` is `[idx, x, y, seq][]`, one entry for each living player: `idx` is the player index, `x` and `y` are whole pixels, `seq` is the last `input` the server used for that player. Emitted after the events and deaths of the same tick | `Bomberman-2.0-Backend/src/play.ts` (the tick loop; `MatchSim.step` in `Bomberman-2.0-Backend/src/sim/match.ts` builds it) | `Bomberman-2.0/src/game/scenes/Playing.ts` `onState` |
+| `show bomb` | S→C | `{ bomb_id, playerId, col, row, delay, t, exempt }`, to the game room; `delay` is the bomb's own fuse in ms; `t` is the placement tick; `exempt` is `idx[]`, the players whose bodies overlap the bomb at that tick (they can walk off it) | `Bomberman-2.0-Backend/src/sim/match.ts` `placeBomb` (sent by the tick loop in `Bomberman-2.0-Backend/src/play.ts`) | `Bomberman-2.0/src/game/scenes/Playing.ts` `onShowBomb` |
+| `detonate bomb` | S→C | `{ bomb_id, playerId, blastedCells: BlastedCell[], t }`; `BlastedCell = { row, col, type: "explosion_<center/up/right/down/left/horizontal/vertical>", destroyed, spoil: Spoil or null, portal: Portal or null }`. A chained bomb sends its own event with the same `t` | `Bomberman-2.0-Backend/src/sim/match.ts` `detonate` (sent by the tick loop in `Bomberman-2.0-Backend/src/play.ts`) | `Bomberman-2.0/src/game/scenes/Playing.ts` `onDetonateBomb` |
+| `spoil was picked` | S→C | `{ player_id, spoil_id, spoil_type, t }`, to the game room | `Bomberman-2.0-Backend/src/sim/match.ts` `pickUpSpoils` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onSpoilWasPicked`, `Bomberman-2.0/src/routes/game/hooks/usePlayerInfo.ts` `updateInfo` |
+| `teleport player` | S→C | `{ player_id, x, y, t, until }` (`x`, `y` is the pixel centre of a random other portal; `until` is the tick when the transit ends), to the game room | `Bomberman-2.0-Backend/src/sim/match.ts` `tryPortal` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onTeleportPlayer` |
+| `show tombstone` | S→C | `{ player_id, tombId, col, row, t }`, to the game room | `Bomberman-2.0-Backend/src/play.ts` `applyDeaths` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onShowTombstone`, `Bomberman-2.0/src/routes/game/hooks/usePlayerInfo.ts` `playerDied` |
+| `player win` | S→C | `{ winner: Player, prevGameInfo, t }`, to the game room, when one player is left alive | `Bomberman-2.0-Backend/src/play.ts` `applyDeaths` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onPlayerWin` (starts the end sequence), `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx` |
+| `end game` | S→C | `{ game_id, new_game_id, prevGameInfo, reason, t }` (`t` is the last tick of the match, or `null` when the match has no simulation), to the game room, after the delay of `endGame`; `reason` is `win` (one player alive), `draw` (nobody alive), `timeout` (time limit) or `disconnect` (one living player left after a leave or disconnect; a leave or disconnect that leaves no living player sends `draw`) | `Bomberman-2.0-Backend/src/play.ts` `endGame` | `Bomberman-2.0/src/game/scenes/Playing.ts` `onEndGame`, `Bomberman-2.0/src/routes/game/components/EndGameModal.tsx` |
 | `leave game` | C→S | none | `Bomberman-2.0/src/game/scenes/Playing.ts` `onEndGame` | `Bomberman-2.0-Backend/src/play.ts` `onLeaveGame` |
 | `player disconnect` | both | C→S: `{ player_id }` (the sender's own socket id). S→C: `{ player_id }`, to the game room | C→S: `Bomberman-2.0/src/routes/game/hooks/usePlayerInfo.ts` `backToMenu`; S→C: `Bomberman-2.0-Backend/src/play.ts` `onDisconnectFromGame` | S: `Bomberman-2.0-Backend/src/server.ts` → `Bomberman-2.0-Backend/src/play.ts` `onDisconnectFromGame`; C: `Bomberman-2.0/src/game/scenes/Playing.ts` `onPlayerDisconnect` |
 | `joinRoom` | C→S | `{ room_id }` | none (no client emits it) | `Bomberman-2.0-Backend/src/server.ts` (inline `client.join`) |
@@ -80,25 +76,45 @@ socket.io built-in events are not in the table and the check script ignores them
 
 ## Authority rule
 
-The server owns shared state; clients own their own avatar and report what they see.
+The server owns the whole match. The client sends its keys and draws what the server decides. It predicts its own avatar for responsiveness, and the server correction always wins.
 
 | Decision | Owner | Where |
 | --- | --- | --- |
 | Lobby and game membership, spawn points | Server | `Bomberman-2.0-Backend/src/lobby.ts`, `Bomberman-2.0-Backend/src/entity/game.ts` |
 | All ids (game, bomb, spoil, portal, tombstone) | Server (`uuid`) | `Bomberman-2.0-Backend/src/entity/*` |
-| Bomb timing, blast shape, destroyed boxes, spoil and portal drops | Server | `Bomberman-2.0-Backend/src/play.ts` bomb queue, `Bomberman-2.0-Backend/src/entity/bomb.ts` |
-| Bomb power and fuse delay of a player | Server (`Player.power`, `Player.delay`) | `Bomberman-2.0-Backend/src/entity/player.ts` |
-| Win, top-3, kills, stats | Server | `Bomberman-2.0-Backend/src/play.ts` `onPlayerDied`, `Bomberman-2.0-Backend/src/services/stats.ts` |
-| Own position and movement speed | Client | `Bomberman-2.0/src/game/entities/player.ts` |
-| Max number of bombs at the same time | Client (`bombs` vs `activeBombs`); the server does not limit it | `Bomberman-2.0/src/game/entities/player.ts` |
-| Collision results: death, spoil pick-up, portal entry, blast hits a bomb | Client detects, server applies | `Bomberman-2.0/src/game/scenes/Playing.ts` `update` |
+| Player positions, movement speed, collision with walls, boxes and bombs | Server (30 Hz step) | `Bomberman-2.0-Backend/src/sim/step.ts`, `Bomberman-2.0-Backend/src/sim/match.ts` |
+| Bomb placement, max bombs at the same time, placement cooldown | Server | `Bomberman-2.0-Backend/src/sim/match.ts` `placeBomb` |
+| Bomb timing (fuse in ticks), blast shape, destroyed boxes, spoil and portal drops | Server | `Bomberman-2.0-Backend/src/sim/match.ts` `detonate`, `Bomberman-2.0-Backend/src/entity/bomb.ts` |
+| Chain reactions by blast | Server, at the tick of the detonation | `Bomberman-2.0-Backend/src/sim/match.ts` `detonate` |
+| Death and its killer | Server, from the position and the fire of the tick | `Bomberman-2.0-Backend/src/sim/match.ts` `decideDeaths` |
+| Spoil pick-up and its effect (`speed`, `power`, `bombs`, `delay`) | Server | `Bomberman-2.0-Backend/src/sim/match.ts` `pickUpSpoils`, `Bomberman-2.0-Backend/src/entity/player.ts` `pickSpoil` |
+| Portal entry, cooldown and transit | Server | `Bomberman-2.0-Backend/src/sim/match.ts` `tryPortal` |
+| Win, top-3, kills, stats | Server | `Bomberman-2.0-Backend/src/play.ts` `applyDeaths`, `Bomberman-2.0-Backend/src/services/stats.ts` |
+| Picture of the local avatar between two snapshots | Client (prediction), corrected by the server | `Bomberman-2.0/src/game/entities/player.ts` |
 
 Rules for new features:
 
-1. The client sends an intent or a collision report; the server decides the outcome and broadcasts it to the game room. The client renders shared entities only from server events. (Existing exceptions: the picker destroys a spoil sprite before `spoil was picked` arrives; the dying player hides itself before `show tombstone`.)
+1. The client sends an intent (keys in `input`). The server decides the outcome and broadcasts it to the game room. The client renders shared entities only from server events and snapshots. It never decides an outcome from its own overlap. Two client-side effects remain: the local player predicts its own movement, and it hides itself on its own `show tombstone`, not before.
 2. The server must create the ids of new shared entities and send them in the payload, so every client can find the same sprite later.
-3. A chain reaction by blast (`detonate bomb by blast`) is an intended mechanic. Several clients can report the same bomb; the server detonates it once because `detonateBomb` deletes the bomb from `Game.bombs` and later reports find nothing.
-4. A new or changed handler validates the payload shape and checks that `playerId` is the sender (`client.customId`) and that the sender is a player of `gameId`.
+3. A chain reaction by blast is an intended mechanic. The server decides it once, in the tick of the detonation: every bomb that already lies in a blasted cell detonates in the same tick. Fire that still burns does not set off a bomb that is placed later. No client event can detonate a bomb.
+4. A new or changed handler validates the payload shape. Identity comes from the socket (`client.customId`, `client.socket_game_id`), never from the payload. The server ignores an `input` of a dead player or of a player who is not in the running game.
+
+## Tick and snapshots
+
+- The server runs one loop for all running games at `TICK_RATE` 30 Hz (`TICK_MS` = 1000 / 30, a fixed `dt` of 1 / 30 s). `Bomberman-2.0-Backend/src/sim/loop.ts` runs the missed steps when the process is late (at most 3 for each wake-up) and never runs a bigger step.
+- In each tick, `MatchSim.step` (`Bomberman-2.0-Backend/src/sim/match.ts`) does this, in order: use one queued input for each player and move the players, place bombs, detonate due bombs and their chains, age the fire cells, decide deaths, pick up spoils, enter portals. The loop in `Bomberman-2.0-Backend/src/play.ts` then emits the events of the tick (`show bomb`, `detonate bomb`, `spoil was picked`, `teleport player`, each with `t`), then the deaths (`show tombstone`, `player win`), then `state`.
+- A player has an input queue of at most `INPUT_QUEUE_CAP` (6) entries; the oldest is dropped. If the queue is empty, the server repeats the last movement keys, without the bomb bit, for at most `INPUT_HOLD_TICKS` (10) ticks, and then the player stands still.
+- A fuse is counted in ticks (`msToTicks`, `ceil(ms × 30 / 1000)`), so it is exact to one tick (33 ms) on every screen. A blasted cell is a fire cell for `FIRE_TICKS` (8) ticks.
+- Positions are in `state` only. Bombs, fire, spoils, portals and deaths are events, with the tick `t` in which they happened.
+- The client predicts the local player with the same `stepPlayer` function, reconciles it on each `state` (it drops the inputs up to `seq` and replays the others) and shows the other players about 2 ticks in the past, interpolated between two snapshots. The two copies of `step.ts` must stay equal: `scripts/check-shared-sim.sh` checks this (see [entities.md › Shared constants](entities.md#shared-constants)).
+
+## Protocol version
+
+`PROTOCOL_VERSION` (2) exists on both sides (`Bomberman-2.0-Backend/src/constants.ts`, `Bomberman-2.0/src/utils/constants.ts`). A change that an old client or an old server cannot play with bumps it on both sides.
+
+- The client sends it in the handshake `auth`. The server rejects a connection with a different or missing value: `connect_error` with the message `protocol`. The client then stops to reconnect and `ProtocolGate` (`Bomberman-2.0/src/components/ProtocolGate.tsx`) shows "A new version of the game is available" with a reload button.
+- The server sends its version back as `protocol` in the `launch game` payload and in the `get current game` ack. A client that finds no `protocol`, or a different one, shows "The server is being updated. Try again in a few minutes." and does not start the match.
+- A client from before the protocol check has no `connect_error` handler. It only retries in the background and cannot start a match until the page is reloaded. See [releases.md › Releasing a protocol change](releases.md#releasing-a-protocol-change).
 
 ## Listener rule
 

@@ -20,6 +20,16 @@ How a change gets from `dev` to production in `Bomberman-2.0` and `Bomberman-2.0
 - `feat` → minor, `fix` and `perf` → patch, `!` or `BREAKING CHANGE` → major. Only `docs`, `style`, `chore`, `test`, `build` and `ci` commits since the last release give no release PR. The changelog sections are in `release-please-config.json`.
 - A major bump is not merged automatically. The release PR gets the label `needs-resolution` and a comment; the maintainer merges it.
 
+## Releasing a protocol change
+
+A change of `PROTOCOL_VERSION` (see [socket-contract.md › Protocol version](socket-contract.md#protocol-version)) means that an old client and a new server cannot play together. Release it in this order:
+
+1. Bump `PROTOCOL_VERSION` on both sides in the same feature (`Bomberman-2.0-Backend/src/constants.ts` and `Bomberman-2.0/src/utils/constants.ts`).
+2. Release the backend first (`dev` → `main`) and wait until its deploy has finished.
+3. Only then merge the frontend PR to `dev` and release the frontend. **DEV uses the production backend**, so the frontend PR must wait, approved and green, until the backend deploy is done. Before that, verify the frontend against the backend branch locally (`make dev`, `/e2e --start`) or with the `E2E` workflow and `backend_ref`.
+4. In the gap between the two deploys, a new client shows "The server is being updated" and starts no match.
+5. After the frontend deploy, a tab that was open before the release cannot start a match. The server rejects its socket, and the player must reload the page. A tab from before the protocol check shows no message, because it has no `connect_error` handler.
+
 ## Token
 
 `release.yml` uses the repository secret `RELEASE_PLEASE_TOKEN`: a fine-grained PAT of the admin account with write access to contents, pull requests and issues in the repo. A merge with `GITHUB_TOKEN` would not start the next workflow run, so the tag would never be cut.

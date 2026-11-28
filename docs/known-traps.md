@@ -22,7 +22,7 @@ Sources: the 2026-06 audit (`Bomberman-2.0-BUG-REPORT.md`, outside this repo, it
 
 **Rule.** Anything a connection starts (timers, intervals, subscriptions) must be released in the `disconnect` handler in `Bomberman-2.0-Backend/src/server.ts`, also for sockets that never joined a game. Do not keep shared match state on a per-connection object: it dies with that connection.
 
-**Status.** Fixed: the bomb queue is per game, on one module-level interval in `Bomberman-2.0-Backend/src/play.ts`. A connection starts no timer.
+**Status.** Fixed: the simulation is per game, stepped by one module-level tick loop in `Bomberman-2.0-Backend/src/play.ts` (it replaced the bomb queue). A connection starts no timer.
 
 ## Identity handshake race
 
@@ -66,7 +66,7 @@ Sources: the 2026-06 audit (`Bomberman-2.0-BUG-REPORT.md`, outside this repo, it
 
 ## Duplicate players and a second Phaser game from a repeated effect
 
-**Symptom.** In dev, the pending room and the match show each player twice. The page has two game canvases, each scene listener count starts at 2, and one key press sends `create bomb` twice.
+**Symptom.** In dev, the pending room and the match show each player twice. The page has two game canvases, each scene listener count starts at 2, and one key press sends every `input` twice.
 
 **Cause.** `React.StrictMode` (in `Bomberman-2.0/src/main.tsx`) runs each effect twice in dev: mount, cleanup, mount. Two effects did work that their cleanup did not undo:
 
@@ -104,7 +104,17 @@ On the server, `Game.addPlayer` did not catch the second join of the same id. It
 
 **Cause.** Another blast reached it. This is the intended chain reaction ([mechanics.md › Chain reaction](mechanics.md#chain-reaction-intended)).
 
-**Rule.** Never add a grace period or ignore `detonate bomb by blast`. If bombs explode early with no blast nearby, look for event ghosting first.
+**Rule.** Never add a grace period or ignore a chain on the server (`MatchSim.detonate`). If bombs explode early with no blast nearby, look for event ghosting first.
+
+## Instant bomb from a stale client blast
+
+**Symptom.** A bomb explodes at once, a moment after it is placed, long before its fuse ends. Players said "the bomb exploded almost instantly".
+
+**Cause.** Before the server tick, any client that saw a `FireBlast` overlap a `Bomb` sent `detonate bomb by blast`, and the server detonated that bomb without a check. A blast animation lasts about 250 ms and each client shows it at a different time. A new bomb that appeared in fire that still burned on **one** client was detonated at once for everybody. The other causes of an early bomb are intended: the `DELAY` spoil (fuse down to 200 ms) and the chain reaction.
+
+**Rule.** A client report must never detonate a bomb. The server decides chains in `MatchSim.detonate` at the tick of a detonation, from the cells of that detonation only. Fire that still burns does not set off a bomb placed into it later; that bomb keeps its own fuse. Do not add a client path that detonates a bomb, and do not make a bomb react to old fire.
+
+**Status.** Fixed in the server tick netcode: `detonate bomb by blast` is removed, and `Bomberman-2.0-Backend/test/unit/match.test.ts` covers a chain in one tick and a bomb placed into burning fire. See [mechanics.md › Chain reaction](mechanics.md#chain-reaction-intended).
 
 ## Duplicated constants and maps drift
 

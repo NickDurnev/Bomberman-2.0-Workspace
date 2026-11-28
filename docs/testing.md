@@ -4,7 +4,7 @@ The backend (`Bomberman-2.0-Backend`) has a Vitest suite. The frontend has no te
 
 ## What the suite covers
 
-- `test/unit/`: single classes (`Bomb`, `Player`, `Spoil`). No server, no socket.
+- `test/unit/`: single classes and the simulation (`Bomb`, `Player`, `Spoil`, `stepPlayer` in `step.test.ts`, the tick loop in `loop.test.ts`, `MatchSim` in `match.test.ts`). No server, no socket.
 - `test/integration/`: a real server in the test process and real socket.io clients. Tests cover the HTTP routes, the handshake, the lobby, movement, bombs, spoils, win conditions and disconnects.
 
 Tests check the behaviour that [mechanics.md](mechanics.md), [socket-contract.md](socket-contract.md) and [entities.md](entities.md) describe.
@@ -38,11 +38,14 @@ Run these in `Bomberman-2.0-Backend/`:
 
 - `uniqueName(prefix?): string`. A name that no other test uses. Games and players live in module-level maps, so tests must not share names.
 - `createUser(url, { name, email }): Promise<void>`. Calls `POST /api/v1/auth`, as the client does after sign-in.
-- `connectPlayer(url, { name, email, socketId? }): Promise<TestPlayer>`. Connects with the handshake `auth`. `TestPlayer` is `{ socket, id, name, email }`.
+- `connectPlayer(url, { name, email, socketId?, protocol? }): Promise<TestPlayer>`. Connects with the handshake `auth`, which has `protocol: PROTOCOL_VERSION` by default. `protocol` sets another value; `null` leaves it out (to test the rejection). `TestPlayer` is `{ socket, id, name, email }`.
 - `waitFor<T>(socket, event, timeoutMs = 3000): Promise<T>`. Resolves with the first argument of the next `event`.
+- `sendInput(player, seq, keys)`. Emits one `input`. `seq` must grow for each input of a player. `keys` is a mask of the `KEY_*` bits from `src/sim/step.ts`.
+- `waitForState(socket, predicate, timeoutMs = 2000)`. Resolves with the first `state` snapshot for which `predicate` is true.
+- `runningGame(gameId)`. The server's own `Game` object of a running match (the test server runs in the test process). Tests use it to put players on chosen cells.
 - `expectNoEvent(socket, event, ms = 500): Promise<void>`. Rejects if the event arrives.
 - `emitAck<T>(socket, event, ...args): Promise<T>`. Emits and resolves with the acknowledgement.
-- `startTwoPlayerGame(url, opts?)`. Drives two players to a running game. It returns `{ p1, p2, gameId, game }`. `opts` is `mapName`, `isPortalsEnabled`, `isDelaySpoilEnabled`, `texturePack` (sent only when set, so a test can create a room without a pack).
+- `startTwoPlayerGame(url, opts?)`. Drives two players to a running game. It returns `{ p1, p2, gameId, game, launch }`; `launch` is the `launch game` payload (each player has `idx`, `x`, `y`). `opts` is `mapName`, `isPortalsEnabled`, `isDelaySpoilEnabled`, `texturePack` (sent only when set, so a test can create a room without a pack).
 - `disconnectAllPlayers()`. `stop()` calls it.
 
 ## Example
@@ -50,7 +53,9 @@ Run these in `Bomberman-2.0-Backend/`:
 ```ts
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { startTwoPlayerGame, waitFor } from "../helpers/players";
+import { KEY_BOMB } from "@/sim/step";
+
+import { sendInput, startTwoPlayerGame, waitFor } from "../helpers/players";
 import { TestServer, startTestServer } from "../helpers/server";
 
 describe("example", () => {
@@ -65,9 +70,9 @@ describe("example", () => {
   });
 
   it("sends a bomb to both players", async () => {
-    const { p1, p2, gameId } = await startTwoPlayerGame(server.url);
+    const { p1, p2 } = await startTwoPlayerGame(server.url);
     const seen = waitFor<{ playerId: string }>(p2.socket, "show bomb");
-    p1.socket.emit("create bomb", { playerId: p1.id, gameId, col: 1, row: 1 });
+    sendInput(p1, 1, KEY_BOMB);
     expect((await seen).playerId).toBe(p1.id);
   });
 });
@@ -79,10 +84,10 @@ describe("example", () => {
 - **Handshake write.** The server does not await the `storeSocketID` database write in the handshake. If a test needs the `User` `socketID` (database fallback, stats), poll the database until it is set. Never rely on timing.
 - **Randomness.** The server runs in the test process. `vi.spyOn(Math, "random")` controls the spoil roll and the spoil type. Restore the spy after the test.
 - **Spoils.** Take spoils only from cells with `destroyed: true` (a broken box). Do not assert spoils on empty cells or walls.
-- **Time.** Use real time, never fake timers. The bomb fuse is `INITIAL_DELAY` (2000 ms). `end game` arrives about 5 s after a win. Give every wait a timeout that names the event.
+- **Time.** Use real time, never fake timers, in integration tests. The bomb fuse is `INITIAL_DELAY` (2000 ms), which is 60 ticks. Unit tests of `MatchSim` call `step()` and count ticks, so they need no wait. `end game` arrives about 5 s after a win. Give every wait a timeout that names the event.
 - **End a match through deaths.** Never wait for the 180 s timer.
 - **Disconnects.** A disconnect from a running 2-player game ends the match (`end game`). `player disconnect` needs 3 or more players.
-- **Own events.** The sender of `update player position` also receives its own `move player`.
+- **Own events.** The `state` event goes to the whole game room, so the sender of an `input` also receives it. It has an entry for each living player.
 - **Unknown game.** The `get current game` acknowledgement for an unknown game arrives as `null`.
 
 ## Where a new test goes
@@ -102,14 +107,14 @@ describe("example", () => {
 
 What it measures:
 
-- the time from a bot's `update player position` to its own `move player` echo, minus the network baseline (p95 of idle ack round trips before each step);
-- `create bomb` → `show bomb`, fuse lateness, lost moves and disconnects;
+- the move echo: the time from a bot's `input` to the first `state` whose entry for that bot has a `seq` that covers it, minus the network baseline (p95 of idle ack round trips before each step), and the gap between two `state` events at one bot (it shows whether the tick keeps time);
+- inputs that no `state` covered (lost) and disconnects;
 - with `LOAD_SSH` set (`<user>@<droplet-ip>`, in the shell or in the gitignored `Bomberman-2.0-E2E/.env`), the droplet's pm2 metrics (CPU, memory, event-loop p95, restarts) and free memory, polled over SSH every 5 s. `LOAD_SSH` applies only to the production URL. Never commit the droplet address.
 
 Production safety:
 
 - Bots send no `email` in the handshake, so the server writes no `User` document.
-- Bots never send `player died`, so a match never ends with a win and writes no stats.
+- Bots send movement `input` only and never place a bomb, so no bot dies, a match never ends with a win and writes no stats.
 - After each match, one bot deletes the pending room that the match end creates.
 - The teardown runs after an error and after Ctrl+C.
 - The tool keeps only metric fields from `pm2 jlist`, because that output holds each process's environment.
