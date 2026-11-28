@@ -24,6 +24,7 @@ Rulesets in all child repos: `dev` and `main` accept changes only through a PR, 
 
 - `docs/` - architecture, mechanics, entities, socket contract, maps, assets, known traps.
 - `scripts/check-socket-contract.sh` - checks `docs/socket-contract.md` against the code.
+- `scripts/check-shared-sim.sh` - checks that the two copies of the movement step (`src/sim/step.ts` in the backend, `src/game/sim/step.ts` in the client) match, apart from import lines.
 - `scripts/build-map.py` - builds a map from a hand-drawn grid in `scripts/maps/` (checks, both JSON copies). See `docs/maps.md` › Adding a map.
 - `Makefile`, `docker-compose.yml` - local dev (Mongo in Docker).
 - `.claude/rules/` - rules loaded in every session (see below).

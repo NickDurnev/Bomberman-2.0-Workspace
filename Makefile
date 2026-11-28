@@ -31,6 +31,7 @@ dev: db ## Start MongoDB, backend and frontend
 # The same steps as the `checks` CI job (.github/workflows/ci.yml) in each child repo,
 # run on the current checkout of each repo. Keep in sync with ci.yml.
 ci: ## Run every CI step in all repos (required before opening a PR)
+	./scripts/check-shared-sim.sh
 	cd Bomberman-2.0-Backend && npm run check && npm run typecheck && npm test && npm run build
 	cd Bomberman-2.0 && npm run check && npm run typecheck && VITE_CLIENT_ID=ci-placeholder VITE_SERVER_BASE_URL=http://localhost:4000 npm run build
 	cd Bomberman-2.0-E2E && npm run check && npm run typecheck && npm run load:test
