@@ -31,8 +31,9 @@ window.__e2e: {
 }
 ```
 
-- `E2E_SOCKET_EVENTS` lists every event the client registers on `clientSocket`. A new `clientSocket.on` adds its event to this list.
+- `E2E_SOCKET_EVENTS` lists every event the client registers on `clientSocket`. A new `clientSocket.on` adds its event to this list. The position event in the list is `state` (it replaced `move player`).
 - `textures()` copies the game registry value that `Preload` writes (`TEXTURE_SOURCES_KEY` in `Bomberman-2.0/src/utils/texturePacks.ts`, see [assets.md](assets.md) › Texture packs). Its keys are the `PACK_TEXTURES` keys of `Preload.ts`.
+- The positions in `state()` are the positions of the sprites: the predicted position for `me` and the interpolated snapshot position for each enemy (about 2 ticks in the past). The fields did not change.
 - `name` is the text above the player sprite. `alive` is the local player's `active` flag (`becomesDead` clears it).
 - `spectating` is the `name` of the enemy the camera follows after the local player died (`Spectator.targetName`, see [mechanics.md](mechanics.md) › Death and tombstones). `null` while the local player is alive and when no enemy is left to follow.
 - The hook only reads. It never emits, never changes game objects and never calls game methods.
